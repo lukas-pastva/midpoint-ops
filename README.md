@@ -462,13 +462,12 @@ In short:
 | Automation on the home page | a workflow left waiting showed as one approval with its age, its denial as one failed run; a run made while the exporter was stopped was counted when it came back |
 | Backups | in an S3 bucket in another location than the server: a restore test from the bucket passes in 15 seconds on a small database. A damaged backup, a wrong keystore and a missing repository each caught; a log kept from shipping raised its alert; a copy as of a chosen moment |
 | Restore and upgrade | on a second server, from the bucket alone: midPoint answering in two minutes with its secrets readable, then 4.11.2 to 4.11.3 on that copy; the original untouched |
-| LDAP | a role in midPoint created the account, the group membership and the password in OpenLDAP |
+| LDAP | a role in midPoint created the account, the group membership and the password in OpenLDAP; signing in to Argo CD with that account works |
 
 Not there yet, or not proven: a restored server taking the backups over, the upgrade of the
 real server and one across feature releases, backups of the midPoint in Kubernetes, a bucket
 that even a compromised server cannot empty, more than one node of midPoint, the logs in one
-place, the audit clean-up started by an alert, an approval that runs out of its hour, and the
-sign-in to Argo CD with an account that midPoint created (wired, not yet tried end to end).
+place, the audit clean-up started by an alert, and an approval that runs out of its hour.
 
 ## Licence
 

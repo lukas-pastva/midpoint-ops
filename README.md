@@ -241,8 +241,9 @@ A backup of the database is not yet a backup of midPoint. The passwords and othe
 stores are encrypted with a key that lives in a file next to it, the keystore: a database
 restored without that file starts, and cannot read them. And a backup nobody has restored is a
 hope. So the server in
-[midpoint-ansible](https://github.com/lukas-pastva/midpoint-ansible#backups) backs up both, and
-every week restores what it backed up:
+[midpoint-ansible](https://github.com/lukas-pastva/midpoint-ansible#backups) backs up both,
+encrypted, to somewhere that is not the server (an S3 bucket or a mounted share), and every week
+restores what it backed up:
 
 ```mermaid
 flowchart TB
@@ -251,12 +252,12 @@ flowchart TB
     pg[("PostgreSQL")]
     home["midPoint home<br/>keystore, config.xml"]
   end
-  subgraph repo["Somewhere else, encrypted: an S3 bucket or a mounted share"]
+  subgraph repo["Elsewhere, encrypted"]
     direction LR
     r1[("pgBackRest<br/>nightly backups,<br/>write-ahead log")]
     r2[("restic<br/>nightly snapshots")]
   end
-  test["Restore test, every week<br/>a second PostgreSQL aside, no network"]
+  test["Restore test, weekly<br/>a second PostgreSQL<br/>aside, no network"]
   prom["Prometheus<br/>7 alerts on backups"]
 
   pg -- "every night,<br/>log every 5 minutes" --> r1
@@ -264,7 +265,6 @@ flowchart TB
   r1 -- "newest backup, log" --> test
   r2 -- "keystore" --> test
   test -- "passed or failed,<br/>age of the data" --> prom
-  r1 -. "what the repository holds" .-> prom
 
   classDef cMp fill:#2563eb,stroke:#1e40af,color:#ffffff
   classDef cObs fill:#059669,stroke:#047857,color:#ffffff

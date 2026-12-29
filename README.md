@@ -1,8 +1,9 @@
 # midpoint-ops
 
 How to run [midPoint](https://evolveum.com/midpoint/) as a service: deploy it, see what it does,
-be told when it needs somebody, and fix the usual things with a playbook that shows its plan and
-waits for a person before it changes anything.
+be told when it needs somebody, fix the usual things with a playbook that shows its plan and
+waits for a person before it changes anything, and get it back when it is lost, from backups
+that are restored every week to prove they can be.
 
 This repository is the map. The parts live in their own repositories, each with its own
 documentation and a list of what was tested. Everything on this page runs, on midPoint 4.11.2:
@@ -20,6 +21,7 @@ A community project. Not made, endorsed or supported by Evolveum.
 | **405 REST requests** | a Postman collection of every operation the REST controllers of 4.11 define |
 | **Under 10 minutes** | from a full disk to a clean one: alert, plan, approval by a person, clean-up, check. midPoint kept running |
 | **A restore every week** | the server restores its own newest backup aside and checks that the keystore still opens what the database holds |
+| **5 minutes at most** | of work lost if the server disappears: the database ships its log to a bucket in another location. Measured at the restore tests: under a minute |
 
 ## The whole picture
 
@@ -36,6 +38,7 @@ flowchart TB
   am["Alertmanager<br/>35 alert rules"]
   person(["on-call person"])
   asc["Ascender (AWX)<br/>plan, approval, run"]
+  bak[("Backups elsewhere<br/>restored every week")]
 
   k8s --> exp
   vm --> exp
@@ -47,19 +50,22 @@ flowchart TB
   am -- "disk alert" --> asc
   person -- "approves the plan" --> asc
   asc -. "Ansible over SSH" .-> vm
+  vm -- "nightly, log<br/>every 5 minutes" --> bak
 
   classDef cMp fill:#2563eb,stroke:#1e40af,color:#ffffff
   classDef cObs fill:#059669,stroke:#047857,color:#ffffff
   classDef cResp fill:#d97706,stroke:#b45309,color:#ffffff
   classDef cHuman fill:#7c3aed,stroke:#6d28d9,color:#ffffff
+  classDef cStore fill:#475569,stroke:#334155,color:#ffffff
   class k8s,vm,ext cMp
   class exp,prom,graf cObs
   class am,asc cResp
   class person cHuman
+  class bak cStore
 ```
 
-Blue is midPoint, green is what watches it, orange is what reacts, purple is a person. The same
-colours are used in the diagrams below.
+Blue is midPoint, green is what watches it, orange is what reacts, purple is a person, grey is
+where things are kept. The same colours are used in the diagrams below.
 
 ## The parts
 
@@ -74,7 +80,8 @@ colours are used in the diagrams below.
 Around them, used as they come: [Argo CD](https://argo-cd.readthedocs.io/),
 [kube-prometheus-stack](https://github.com/prometheus-community/helm-charts/tree/main/charts/kube-prometheus-stack),
 [Ascender](https://github.com/ctrliq/ascender) (a maintained fork of AWX), Argo Events for the
-alert hook, OpenLDAP.
+alert hook, OpenLDAP, and for the backups [pgBackRest](https://pgbackrest.org/) and
+[restic](https://restic.net/).
 
 ## Two ways to run midPoint
 
@@ -111,7 +118,8 @@ flowchart TB
   context that passes the `restricted` Pod Security Standard.
 - **A server.** One command for the machine, one for everything on it. Logs and database sit on
   separate file systems, so a log that runs wild cannot stop PostgreSQL. Nothing but SSH is open;
-  midPoint is reached through a tunnel or through one named proxy.
+  midPoint is reached through a tunnel or through one named proxy. Its backups leave the server
+  every night, the log of the database every five minutes (see *Backups that prove themselves*).
 
 ## Seeing it: one monitoring for many midPoints
 
@@ -148,6 +156,7 @@ flowchart TB
   | Is it doing its work | a node not checking in, the scheduler stopped, a resource down, a task failed or overdue, an approval waiting too long |
   | Is it close to a limit | requests failing or slow, request threads, heap, garbage collection, open files, disk |
   | The server under it | file system 80 % full, 90 % full, full within a day at the current rate |
+  | Its backups | the newest one older than 26 hours, none at all, the repository out of reach, the log of the database not shipped, the restore test failed or not passed for 8 days |
   | The monitoring itself | midPoint refuses the exporter's login, a collector fails, pushed samples are dropped |
 
 - **Who is told:** warnings and criticals by e-mail, criticals also by SMS, in working hours
@@ -287,6 +296,20 @@ flowchart TB
   script ran: a backup older than 26 hours, a log that stopped arriving, a restore test that
   failed or has not passed for 8 days.
 
+What a loss would cost, in the two numbers people ask for:
+
+| | By design | Measured on the test server |
+|---|---|---|
+| Work lost when the server disappears | five minutes at most: a segment of the log is shipped at least that often | 24 and 46 seconds at two restore tests from the bucket |
+| Time until the database is back | grows with the database | 8 seconds for 164 MB, fetched from a bucket in another location |
+
+A whole recovery also needs a server to restore onto. Installing one with the playbook took under
+five minutes; the two together, on a second server, have not been rehearsed.
+
+A report, a backup now and the restore test are also job templates in Ascender. They need no
+approval, because they delete nothing, and Ascender holds no secret for them: the keys of the
+bucket are on the server only.
+
 Broken on purpose, each of these was caught: 64 bytes overwritten in one file of a backup (the
 restore test failed on its checksum), a keystore that does not belong to the database (the test
 named the missing key), a repository that could not be reached (the backup failed, the metrics
@@ -326,6 +349,7 @@ flowchart LR
   tofu["OpenTofu"] --> infra["server, disk, firewall, DNS"]
   ans["Ansible"] --> onvm["midPoint on the server"]
   infra --> onvm
+  vault -. "backup keys,<br/>for one run" .-> ans
 
   classDef cMp fill:#2563eb,stroke:#1e40af,color:#ffffff
   classDef cStore fill:#475569,stroke:#334155,color:#ffffff
@@ -337,7 +361,11 @@ flowchart LR
   as OpenTofu and Ansible. The cluster's own repository is private; what matters from it is on
   this page.
 - **No password is in Git.** Secrets come from a password manager through an operator, or are
-  generated in place and never rendered into a manifest.
+  generated in place and never rendered into a manifest. The keys of the backup bucket and the
+  two passphrases the backups are encrypted with go from the password manager into the
+  environment of one playbook run, and from there to files on the server only root can read. The
+  passphrases stay in the password manager as well: they are what makes the bucket readable once
+  the server is gone.
 - **Closed by default.** Each namespace accepts connections from itself and from the ingress
   controller, on the one port that needs it. Web interfaces sit behind a sign-in at the ingress;
   the server accepts SSH from named addresses.
@@ -362,9 +390,10 @@ In short:
 | LDAP | a role in midPoint created the account, the group membership and the password in OpenLDAP |
 
 Not there yet, or not proven: a restore onto a second server (the weekly test restores on the
-server itself), backups of the midPoint in Kubernetes, an upgrade of midPoint by playbook, more than one node of midPoint, the logs in one place, the audit clean-up
-started by an alert, an approval that runs out of its hour, and the sign-in to Argo CD with an
-account that midPoint created (wired, not yet tried end to end).
+server itself), backups of the midPoint in Kubernetes, a bucket that even a compromised server
+cannot empty, an upgrade of midPoint by playbook, more than one node of midPoint, the logs in one
+place, the audit clean-up started by an alert, an approval that runs out of its hour, and the
+sign-in to Argo CD with an account that midPoint created (wired, not yet tried end to end).
 
 ## Licence
 

@@ -364,9 +364,8 @@ flowchart LR
   generated in place and never rendered into a manifest. The keys of the backup bucket and the
   two passphrases the backups are encrypted with go from the password manager into the
   environment of one playbook run, and from there to files on the server that only root and the
-  database's own user can read. The
-  passphrases stay in the password manager as well: they are what makes the bucket readable once
-  the server is gone.
+  database's own user can read. The passphrases stay in the password manager as well: they are
+  what makes the bucket readable once the server is gone.
 - **Closed by default.** Each namespace accepts connections from itself and from the ingress
   controller, on the one port that needs it. Web interfaces sit behind a sign-in at the ingress;
   the server accepts SSH from named addresses.

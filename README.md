@@ -162,6 +162,7 @@ what happens when the alert fires, as it ran on 29 December 2026 (Monitoring is 
 Alertmanager; midPoint kept running and was not restarted):
 
 ```mermaid
+%%{init: {'sequence': {'mirrorActors': false}}}%%
 sequenceDiagram
   autonumber
   participant S as Server
@@ -170,16 +171,16 @@ sequenceDiagram
   participant W as Ascender
   actor O as On call
 
-  S->>M: log file system 91 % full
-  Note over M: alert fires after its 5 minutes
-  M->>O: SMS and e-mail
+  S->>M: disk 91 % full
+  Note over M: alert fires after 5 minutes
+  M->>O: SMS, e-mail
   M->>H: webhook
-  H->>W: start the logs workflow, this server only
-  W->>S: plan in check mode
+  H->>W: start, this server only
+  W->>S: plan (check mode)
   S-->>W: 11 old logs, 2640 MB
-  H->>O: e-mail, plan waits for approval
-  O->>W: reads the plan, approves
-  W->>S: delete, then check health
+  H->>O: e-mail, plan waits
+  O->>W: approves
+  W->>S: delete, check health
   S-->>W: 3 % full, midPoint up
   M->>O: e-mail, resolved
 ```
@@ -236,9 +237,9 @@ curl -X POST "$ASCENDER/api/v2/workflow_job_templates/$ID/launch/" \
 ## Identities: midPoint feeds the tools the team uses
 
 ```mermaid
-flowchart LR
+flowchart TB
   mp["midPoint<br/>people and roles"] -- "LDAP connector:<br/>accounts, groups, passwords" --> ldap[("OpenLDAP")]
-  eng(["engineer"]) -- "signs in" --> dex["Dex in Argo CD<br/>LDAP connector"]
+  eng(["engineer"]) -- "signs in" --> dex["Dex in Argo CD"]
   dex -- "looks up" --> ldap
   dex -- "groups become roles" --> argo["Argo CD<br/>admin or read-only"]
 

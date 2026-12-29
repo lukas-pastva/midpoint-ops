@@ -15,10 +15,11 @@ A community project. Not made, endorsed or supported by Evolveum.
 | | |
 |---|---|
 | **3 midPoints, one monitoring** | one in Kubernetes, one on a server that pushes its metrics from outside the cluster, and the public demo |
-| **7 dashboards, 28 alert rules** | from "is it up" to "which reconciliation is late" and "how fast does the disk fill" |
+| **7 dashboards, 35 alert rules** | from "is it up" to "which reconciliation is late", "how fast does the disk fill" and "how old is the newest backup" |
 | **0 changes to midPoint** | the exporter reads the REST API and the actuator: no agent, no extra jar, no restart |
 | **405 REST requests** | a Postman collection of every operation the REST controllers of 4.11 define |
 | **Under 10 minutes** | from a full disk to a clean one: alert, plan, approval by a person, clean-up, check. midPoint kept running |
+| **A restore every week** | the server restores its own newest backup aside and checks that the keystore still opens what the database holds |
 
 ## The whole picture
 
@@ -32,7 +33,7 @@ flowchart TB
   exp["midpoint-exporter<br/>reads the REST API and the actuator"]
   prom[("Prometheus")]
   graf["Grafana<br/>7 dashboards"]
-  am["Alertmanager<br/>28 alert rules"]
+  am["Alertmanager<br/>35 alert rules"]
   person(["on-call person"])
   asc["Ascender (AWX)<br/>plan, approval, run"]
 
@@ -65,9 +66,9 @@ colours are used in the diagrams below.
 | Repository | What it is | State |
 |---|---|---|
 | [midpoint-helm](https://github.com/lukas-pastva/midpoint-helm) | Helm chart: midPoint in a StatefulSet, PostgreSQL bundled or external, passwords generated in the cluster, probes, restricted security context | chart 0.1.0, runs under Argo CD |
-| [midpoint-ansible](https://github.com/lukas-pastva/midpoint-ansible) | midPoint on a plain server: OpenTofu for the machine, Ansible for PostgreSQL, midPoint, a TLS proxy, monitoring, and three playbooks for a disk that is filling up | one server installed from nothing, playbooks rehearsed on it |
+| [midpoint-ansible](https://github.com/lukas-pastva/midpoint-ansible) | midPoint on a plain server: OpenTofu for the machine, Ansible for PostgreSQL, midPoint, a TLS proxy, monitoring, backups with a weekly restore test, and playbooks for a disk that is filling up | one server installed from nothing, playbooks and backups rehearsed on it |
 | [midpoint-exporter](https://github.com/lukas-pastva/midpoint-exporter) | Prometheus exporter in Go: probes, JVM and Tomcat, nodes, resources, tasks, counts of objects, open approvals. Scraped, or pushing by remote write from a network Prometheus cannot reach | v0.2.1, binaries, image, chart |
-| [midpoint-grafana-dashboards](https://github.com/lukas-pastva/midpoint-grafana-dashboards) | Seven dashboards (one for the whole fleet, six for one midPoint) and 28 alert rules with unit tests, generated from one script | v0.3.1 |
+| [midpoint-grafana-dashboards](https://github.com/lukas-pastva/midpoint-grafana-dashboards) | Seven dashboards (one for the whole fleet, six for one midPoint) and 35 alert rules with unit tests, generated from one script | v0.4.1 |
 | [midpoint-postman](https://github.com/lukas-pastva/midpoint-postman) | Postman collection of the whole REST API of midPoint 4.11, safe to run as a whole | 405 requests, run against 4.11.2 |
 
 Around them, used as they come: [Argo CD](https://argo-cd.readthedocs.io/),
@@ -234,6 +235,63 @@ curl -X POST "$ASCENDER/api/v2/workflow_job_templates/$ID/launch/" \
   -d '{"limit": "midpoint.example.com"}'
 ```
 
+## Backups that prove themselves
+
+A backup of the database is not yet a backup of midPoint. The passwords and other secrets midPoint
+stores are encrypted with a key that lives in a file next to it, the keystore: a database
+restored without that file starts, and cannot read them. And a backup nobody has restored is a
+hope. So the server in
+[midpoint-ansible](https://github.com/lukas-pastva/midpoint-ansible#backups) backs up both, and
+every week restores what it backed up:
+
+```mermaid
+flowchart TB
+  subgraph srv["midPoint server"]
+    direction LR
+    pg[("PostgreSQL")]
+    home["midPoint home<br/>keystore, config.xml"]
+  end
+  subgraph repo["Somewhere else, encrypted: an S3 bucket or a mounted share"]
+    direction LR
+    r1[("pgBackRest<br/>nightly backups,<br/>write-ahead log")]
+    r2[("restic<br/>nightly snapshots")]
+  end
+  test["Restore test, every week<br/>a second PostgreSQL aside, no network"]
+  prom["Prometheus<br/>7 alerts on backups"]
+
+  pg -- "every night,<br/>log every 5 minutes" --> r1
+  home -- "every night" --> r2
+  r1 -- "newest backup, log" --> test
+  r2 -- "keystore" --> test
+  test -- "passed or failed,<br/>age of the data" --> prom
+  r1 -. "what the repository holds" .-> prom
+
+  classDef cMp fill:#2563eb,stroke:#1e40af,color:#ffffff
+  classDef cObs fill:#059669,stroke:#047857,color:#ffffff
+  classDef cResp fill:#d97706,stroke:#b45309,color:#ffffff
+  classDef cStore fill:#475569,stroke:#334155,color:#ffffff
+  class pg,home cMp
+  class prom cObs
+  class test cResp
+  class r1,r2 cStore
+```
+
+- **Any moment of the last two weeks.** With the write-ahead log the database can be brought back
+  as it was at a chosen minute, not only as it was last night. The same script gives a copy as of
+  that minute next to the running database, for the day somebody deletes the wrong objects.
+- **The test asks the questions a restore would.** Does PostgreSQL open the restored copy, how old
+  is the newest change in it, is every table and index sound, and does the restored keystore hold
+  every key that the restored database names. It ends with two numbers for the ticket: how long
+  the database took to come back and how much a restore at that moment would have lost.
+- **Measured at the repository.** The alerts look at what the repository lists, not at whether a
+  script ran: a backup older than 26 hours, a log that stopped arriving, a restore test that
+  failed or has not passed for 8 days.
+
+Broken on purpose, each of these was caught: 64 bytes overwritten in one file of a backup (the
+restore test failed on its checksum), a keystore that does not belong to the database (the test
+named the missing key), a repository that could not be reached (the backup failed, the metrics
+said so, and PostgreSQL shipped the kept log by itself once it was back).
+
 ## Identities: midPoint feeds the tools the team uses
 
 ```mermaid
@@ -298,10 +356,11 @@ In short:
 | Postman collection | 325 requests sent in one run, none failed |
 | Disk playbooks | logs and audit clean-up rehearsed with made-up data, every guard tried |
 | Alert to approval to clean-up | the run in the diagram above |
+| Backups | a restore test that passes in seconds on a small database; a damaged backup, a wrong keystore and a missing repository each caught; a copy as of a chosen moment. With the repository in a directory |
 | LDAP | a role in midPoint created the account, the group membership and the password in OpenLDAP |
 
-Not there yet, or not proven: backups with a restore that is tried regularly, an upgrade of
-midPoint by playbook, more than one node of midPoint, the logs in one place, the audit clean-up
+Not there yet, or not proven: the backups in an S3 bucket and a restore onto a second server
+(the weekly test restores on the server itself), an upgrade of midPoint by playbook, more than one node of midPoint, the logs in one place, the audit clean-up
 started by an alert, an approval that runs out of its hour, and the sign-in to Argo CD with an
 account that midPoint created (wired, not yet tried end to end).
 

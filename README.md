@@ -23,36 +23,29 @@ A community project. Not made, endorsed or supported by Evolveum.
 ## The whole picture
 
 ```mermaid
-flowchart LR
+flowchart TB
   subgraph fleet["midPoint, wherever it runs"]
-    direction TB
     k8s["in Kubernetes<br/>Helm chart, Argo CD"]
     vm["on a server<br/>OpenTofu, Ansible"]
     ext["somewhere else<br/>behind a firewall"]
   end
-  subgraph see["See"]
-    direction TB
-    exp["midpoint-exporter<br/>REST API, actuator"]
-    prom[("Prometheus")]
-    graf["Grafana<br/>7 dashboards"]
-  end
-  subgraph act["Act"]
-    direction TB
-    am["Alertmanager"]
-    asc["Ascender (AWX)<br/>plan, approval, run"]
-  end
+  exp["midpoint-exporter<br/>reads the REST API and the actuator"]
+  prom[("Prometheus")]
+  graf["Grafana<br/>7 dashboards"]
+  am["Alertmanager<br/>28 alert rules"]
   person(["on-call person"])
+  asc["Ascender (AWX)<br/>plan, approval, run"]
 
   k8s --> exp
   vm --> exp
   ext --> exp
   exp -- "scraped or pushed" --> prom
   prom --> graf
-  prom -- "28 alert rules" --> am
+  prom --> am
   am -- "e-mail, SMS" --> person
   am -- "disk alert" --> asc
-  person -- "reads the plan, approves" --> asc
-  asc -- "Ansible over SSH" --> vm
+  person -- "approves the plan" --> asc
+  asc -. "Ansible over SSH" .-> vm
 
   classDef cMp fill:#2563eb,stroke:#1e40af,color:#ffffff
   classDef cObs fill:#059669,stroke:#047857,color:#ffffff
@@ -122,23 +115,17 @@ flowchart TB
 ## Seeing it: one monitoring for many midPoints
 
 ```mermaid
-flowchart LR
+flowchart TB
   subgraph near["A network Prometheus can reach"]
-    direction TB
-    mp1["midPoint"]
-    e1["exporter"]
-    e1 -- "REST API, actuator" --> mp1
+    mp1["midPoint"] -- "REST API, actuator" --> e1["exporter"]
   end
   subgraph far["A DMZ, a customer's network"]
-    direction TB
-    mp2["midPoint and its server"]
-    e2["exporter, node_exporter,<br/>Prometheus agent"]
-    e2 -- "REST API, actuator" --> mp2
+    mp2["midPoint and its server"] -- "REST API, actuator,<br/>node_exporter" --> e2["exporter and<br/>Prometheus agent"]
   end
   prom[("Prometheus<br/>also a remote-write receiver")]
   graf["Grafana<br/>filter by instance, env, country"]
 
-  prom -- "pull: scrapes the exporter" --> e1
+  e1 -- "pull: Prometheus scrapes it" --> prom
   e2 -- "push: remote write over HTTPS,<br/>connections go out only" --> prom
   prom --> graf
 
@@ -171,34 +158,30 @@ Two things on a midPoint server grow without end: the logs and the audit records
 for a full disk is three playbooks in
 [midpoint-ansible](https://github.com/lukas-pastva/midpoint-ansible#when-a-disk-fills-up): a
 report, a clean-up of logs, a clean-up of audit records older than the agreed retention. This is
-what happens when the alert fires, as it ran on 29 December 2026:
+what happens when the alert fires, as it ran on 29 December 2026 (Monitoring is Prometheus and
+Alertmanager; midPoint kept running and was not restarted):
 
 ```mermaid
 sequenceDiagram
   autonumber
-  participant S as midPoint server
-  participant P as Prometheus
-  participant A as Alertmanager
+  participant S as Server
+  participant M as Monitoring
   participant H as Alert hook
-  participant W as Ascender workflow
-  actor O as On-call person
+  participant W as Ascender
+  actor O as On call
 
-  S->>P: file system of the logs is 91 % full
-  P->>A: MidpointHostDiskAlmostFull, after its 5 minutes
-  par people are told
-    A->>O: SMS and e-mail
-  and the plan is prepared
-    A->>H: webhook
-    H->>W: start the workflow for logs, for this server only
-    W->>S: plan in check mode, nothing changes
-    S-->>W: 11 rotated logs older than 3 days, 2640 MB
-    H->>O: e-mail, the plan waits for your approval
-  end
-  O->>W: reads the plan and approves
-  W->>S: deletes the 11 files, then checks services and health
-  S-->>W: 3 % full, midPoint up, never restarted
-  P->>A: resolved
-  A->>O: e-mail, resolved
+  S->>M: log file system 91 % full
+  Note over M: alert fires after its 5 minutes
+  M->>O: SMS and e-mail
+  M->>H: webhook
+  H->>W: start the logs workflow, this server only
+  W->>S: plan in check mode
+  S-->>W: 11 old logs, 2640 MB
+  H->>O: e-mail, plan waits for approval
+  O->>W: reads the plan, approves
+  W->>S: delete, then check health
+  S-->>W: 3 % full, midPoint up
+  M->>O: e-mail, resolved
 ```
 
 The alert waited its six minutes to be sure; from its firing to a clean disk it took three more.
@@ -206,10 +189,9 @@ The workflow is the same whether an alert starts it or a person does:
 
 ```mermaid
 stateDiagram-v2
-  direction LR
   [*] --> Plan: an alert or a person starts it
-  Plan --> Stopped: nothing safe to delete, or a guard refuses
   Plan --> Waiting: the plan is ready
+  Plan --> Stopped: nothing safe to delete, or a guard refuses
   Waiting --> Run: a person approves
   Waiting --> Stopped: denied, or one hour passes
   Run --> Checked: services up, midPoint healthy

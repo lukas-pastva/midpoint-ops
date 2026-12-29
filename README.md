@@ -39,7 +39,7 @@ flowchart TB
   graf["Grafana<br/>8 dashboards"]
   am["Alertmanager<br/>35 alert rules"]
   person(["on-call person"])
-  asc["Ascender (AWX)<br/>plan, approval, run"]
+  asc["Ascender<br/>plan, approval, run"]
   bak[("Backups<br/>elsewhere,<br/>restore test<br/>every week")]
 
   k8s --> exp
@@ -82,7 +82,8 @@ where things are kept. The same colours are used in the diagrams below.
 
 Around them, used as they come: [Argo CD](https://argo-cd.readthedocs.io/),
 [kube-prometheus-stack](https://github.com/prometheus-community/helm-charts/tree/main/charts/kube-prometheus-stack),
-[Ascender](https://github.com/ctrliq/ascender) (a maintained fork of AWX), Argo Events for the
+[Ascender](https://github.com/ctrliq/ascender) (runs Ansible playbooks as jobs, with approvals
+and an API), Argo Events for the
 alert hook, OpenLDAP, and for the backups [pgBackRest](https://pgbackrest.org/) and
 [restic](https://restic.net/).
 

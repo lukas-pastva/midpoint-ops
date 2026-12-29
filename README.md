@@ -257,8 +257,8 @@ flowchart TB
     r1[("pgBackRest<br/>nightly backups,<br/>write-ahead log")]
     r2[("restic<br/>nightly snapshots")]
   end
-  test["Restore test, weekly<br/>a second PostgreSQL<br/>aside, no network"]
-  prom["Prometheus<br/>7 alerts on backups"]
+  test["Restore test<br/>every week,<br/>on a copy"]
+  prom["Prometheus<br/>7 alerts"]
 
   pg -- "every night,<br/>log every 5 minutes" --> r1
   home -- "every night" --> r2
@@ -290,7 +290,9 @@ flowchart TB
 Broken on purpose, each of these was caught: 64 bytes overwritten in one file of a backup (the
 restore test failed on its checksum), a keystore that does not belong to the database (the test
 named the missing key), a repository that could not be reached (the backup failed, the metrics
-said so, and PostgreSQL shipped the kept log by itself once it was back).
+said so, and PostgreSQL shipped the kept log by itself once it was back), a database kept from
+shipping its log for 45 minutes (the alert came by e-mail 37 minutes after the stop, and the next
+restore test failed because its newest data was 38 minutes old).
 
 ## Identities: midPoint feeds the tools the team uses
 
@@ -356,11 +358,11 @@ In short:
 | Postman collection | 325 requests sent in one run, none failed |
 | Disk playbooks | logs and audit clean-up rehearsed with made-up data, every guard tried |
 | Alert to approval to clean-up | the run in the diagram above |
-| Backups | a restore test that passes in seconds on a small database; a damaged backup, a wrong keystore and a missing repository each caught; a copy as of a chosen moment. With the repository in a directory |
+| Backups | in an S3 bucket in another location than the server: a restore test from the bucket passes in 15 seconds on a small database. A damaged backup, a wrong keystore and a missing repository each caught; a log kept from shipping raised its alert; a copy as of a chosen moment |
 | LDAP | a role in midPoint created the account, the group membership and the password in OpenLDAP |
 
-Not there yet, or not proven: the backups in an S3 bucket and a restore onto a second server
-(the weekly test restores on the server itself), an upgrade of midPoint by playbook, more than one node of midPoint, the logs in one place, the audit clean-up
+Not there yet, or not proven: a restore onto a second server (the weekly test restores on the
+server itself), backups of the midPoint in Kubernetes, an upgrade of midPoint by playbook, more than one node of midPoint, the logs in one place, the audit clean-up
 started by an alert, an approval that runs out of its hour, and the sign-in to Argo CD with an
 account that midPoint created (wired, not yet tried end to end).
 

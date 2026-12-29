@@ -38,7 +38,7 @@ flowchart TB
   am["Alertmanager<br/>35 alert rules"]
   person(["on-call person"])
   asc["Ascender (AWX)<br/>plan, approval, run"]
-  bak[("Backups elsewhere<br/>restored every week")]
+  bak[("Backups<br/>elsewhere,<br/>restore test<br/>every week")]
 
   k8s --> exp
   vm --> exp
@@ -363,7 +363,8 @@ flowchart LR
 - **No password is in Git.** Secrets come from a password manager through an operator, or are
   generated in place and never rendered into a manifest. The keys of the backup bucket and the
   two passphrases the backups are encrypted with go from the password manager into the
-  environment of one playbook run, and from there to files on the server only root can read. The
+  environment of one playbook run, and from there to files on the server that only root and the
+  database's own user can read. The
   passphrases stay in the password manager as well: they are what makes the bucket readable once
   the server is gone.
 - **Closed by default.** Each namespace accepts connections from itself and from the ingress

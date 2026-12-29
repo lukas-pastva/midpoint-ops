@@ -17,7 +17,8 @@ A community project. Not made, endorsed or supported by Evolveum.
 |---|---|
 | **3 midPoints, one monitoring** | one in Kubernetes, one on a server that pushes its metrics from outside the cluster, and the public demo |
 | **1 page to keep open** | the first thing Grafana shows: is anything wrong now and what, how many incidents there were and how long they took, how available the midPoints were, what the automation ran and what waits for an approval, whether the backups would bring them back |
-| **8 dashboards, 35 alert rules** | from "is it up" to "which reconciliation is late", "how fast does the disk fill" and "how old is the newest backup" |
+| **9 dashboards, 35 alert rules** | from "is it up" to "which reconciliation is late", "how fast does the disk fill" and "how old is the newest backup" |
+| **1 place for the logs** | of midPoint, its database, its proxy and the system journal, under the same names as the metrics. A line written on a server outside the cluster can be read in Grafana 12 seconds later |
 | **0 changes to midPoint** | the exporter reads the REST API and the actuator: no agent, no extra jar, no restart |
 | **405 REST requests** | a Postman collection of every operation the REST controllers of 4.11 define |
 | **Under 10 minutes** | from a full disk to a clean one: alert, plan, approval by a person, clean-up, check. midPoint kept running |
@@ -36,7 +37,9 @@ flowchart TB
   end
   exp["midpoint-exporter<br/>reads the REST API and the actuator"]
   prom[("Prometheus")]
-  graf["Grafana<br/>8 dashboards"]
+  logs["Alloy<br/>reads the logs"]
+  loki[("Loki")]
+  graf["Grafana<br/>9 dashboards"]
   am["Alertmanager<br/>35 alert rules"]
   person(["on-call person"])
   asc["Ascender<br/>plan, approval, run"]
@@ -46,7 +49,11 @@ flowchart TB
   vm --> exp
   ext --> exp
   exp -- "scraped or pushed" --> prom
+  k8s --> logs
+  vm --> logs
+  logs -- "pushed" --> loki
   prom --> graf
+  loki --> graf
   prom --> am
   am -- "e-mail, SMS" --> person
   am -- "disk alert" --> asc
@@ -61,7 +68,7 @@ flowchart TB
   classDef cHuman fill:#7c3aed,stroke:#6d28d9,color:#ffffff
   classDef cStore fill:#475569,stroke:#334155,color:#ffffff
   class k8s,vm,ext cMp
-  class exp,prom,graf cObs
+  class exp,prom,graf,logs,loki cObs
   class am,asc cResp
   class person cHuman
   class bak cStore
@@ -75,15 +82,17 @@ where things are kept. The same colours are used in the diagrams below.
 | Repository | What it is | State |
 |---|---|---|
 | [midpoint-helm](https://github.com/lukas-pastva/midpoint-helm) | Helm chart: midPoint in a StatefulSet, PostgreSQL bundled or external, passwords generated in the cluster, probes, restricted security context | chart 0.1.0, runs under Argo CD |
-| [midpoint-ansible](https://github.com/lukas-pastva/midpoint-ansible) | midPoint on a plain server: OpenTofu for the machine, Ansible for PostgreSQL, midPoint, a TLS proxy, monitoring, backups with a weekly restore test, and playbooks for a disk that is filling up, for a restore onto another server and for an upgrade of midPoint | one server installed from nothing, playbooks and backups rehearsed on it; the restore and the upgrade rehearsed on a second one |
+| [midpoint-ansible](https://github.com/lukas-pastva/midpoint-ansible) | midPoint on a plain server: OpenTofu for the machine, Ansible for PostgreSQL, midPoint, a TLS proxy, monitoring, a collector that sends the logs to Loki, backups with a weekly restore test, and playbooks for a disk that is filling up, for a restore onto another server and for an upgrade of midPoint | one server installed from nothing, playbooks and backups rehearsed on it; the restore and the upgrade rehearsed on a second one |
 | [midpoint-exporter](https://github.com/lukas-pastva/midpoint-exporter) | Prometheus exporter in Go: probes, JVM and Tomcat, nodes, resources, tasks, counts of objects, open approvals. Scraped, or pushing by remote write from a network Prometheus cannot reach | v0.2.1, binaries, image, chart |
-| [midpoint-grafana-dashboards](https://github.com/lukas-pastva/midpoint-grafana-dashboards) | Eight dashboards (a home page and a comparison for the whole fleet, six for one midPoint) and 35 alert rules with unit tests, generated from one script; a small exporter for what the automation ran | v0.6.2 |
+| [midpoint-grafana-dashboards](https://github.com/lukas-pastva/midpoint-grafana-dashboards) | Nine dashboards (a home page and a comparison for the whole fleet, seven for one midPoint, one of them on its logs in Loki) and 35 alert rules with unit tests, generated from one script; a small exporter for what the automation ran | v0.7.0 |
 | [midpoint-postman](https://github.com/lukas-pastva/midpoint-postman) | Postman collection of the whole REST API of midPoint 4.11, safe to run as a whole | 405 requests, run against 4.11.2 |
 
 Around them, used as they come: [Argo CD](https://argo-cd.readthedocs.io/),
 [kube-prometheus-stack](https://github.com/prometheus-community/helm-charts/tree/main/charts/kube-prometheus-stack),
 [Ascender](https://github.com/ctrliq/ascender) (runs Ansible playbooks as jobs, with approvals
-and an API), Argo Events for the alert hook, OpenLDAP, and for the backups
+and an API), Argo Events for the alert hook, OpenLDAP, for the logs
+[Loki](https://grafana.com/oss/loki/) and [Grafana Alloy](https://grafana.com/docs/alloy/latest/),
+and for the backups
 [pgBackRest](https://pgbackrest.org/) and [restic](https://restic.net/).
 
 ## Two ways to run midPoint
@@ -104,7 +113,7 @@ flowchart TB
     mp --> vpg[("PostgreSQL 16")]
     mp -.- fs1["own file system<br/>config, keystore, logs"]
     vpg -.- fs2["own file system<br/>database"]
-    mon["exporter, node_exporter,<br/>Prometheus agent"] --> mp
+    mon["exporter, node_exporter,<br/>Prometheus agent, log collector"] --> mp
   end
 
   classDef cMp fill:#2563eb,stroke:#1e40af,color:#ffffff
@@ -130,27 +139,43 @@ flowchart TB
 flowchart TB
   subgraph near["A network Prometheus can reach"]
     mp1["midPoint"] -- "REST API, actuator" --> e1["exporter"]
+    mp1 -- "log of the pod" --> a1["Alloy"]
   end
   subgraph far["A DMZ, a customer's network"]
     mp2["midPoint and its server"] -- "REST API, actuator,<br/>node_exporter" --> e2["exporter and<br/>Prometheus agent"]
+    mp2 -- "logs of midPoint, PostgreSQL,<br/>nginx, the journal" --> a2["Alloy"]
   end
   prom[("Prometheus<br/>also a remote-write receiver")]
+  loki[("Loki<br/>the logs, for 14 days")]
   graf["Grafana<br/>filter by instance, env, country"]
 
   e1 -- "pull: Prometheus scrapes it" --> prom
   e2 -- "push: remote write over HTTPS,<br/>connections go out only" --> prom
+  a1 --> loki
+  a2 -- "push over HTTPS:<br/>same door, same login" --> loki
   prom --> graf
+  loki --> graf
 
   classDef cMp fill:#2563eb,stroke:#1e40af,color:#ffffff
   classDef cObs fill:#059669,stroke:#047857,color:#ffffff
   class mp1,mp2 cMp
-  class e1,e2,prom,graf cObs
+  class e1,e2,a1,a2,prom,loki,graf cObs
 ```
 
 - **Pull and push side by side.** A midPoint that Prometheus cannot reach sends its metrics
   itself. The receiver is one exact path behind HTTP Basic, with a login per midPoint.
 - **Told apart by labels only:** `instance` is the name of a midPoint, `env` and `country` group
-  the fleet. One dashboard compares all of them, six go into one.
+  the fleet. One dashboard compares all of them, seven go into one.
+- **The logs in the same place, under the same names.** A collector (Grafana Alloy) next to each
+  midPoint sends its log to Loki: in Kubernetes from the log of the pod, on a server also the
+  logs of PostgreSQL and nginx and the system journal. A server outside the cluster pushes them
+  through the door its metrics use, with the same login, to one more exact path; nothing can be
+  read through it. The records carry the labels of the metrics plus `source` and a `level` that
+  is spelled the same whatever the source calls it, and a stack trace is one record, not thirty.
+  *midPoint / Logs* opens from any other dashboard on the midPoint you were looking at: errors
+  and warnings over time, the classes of midPoint and the units of the server that complain
+  most, and the records themselves, filtered by source, level and text. What a disk clean-up
+  deletes on the server stays readable here.
 - **One page to keep open.** *midPoint / Home* is what Grafana opens with and what belongs on the
   screen on the wall. Top to bottom: ALL CLEAR, WARNING or CRITICAL; the alerts that fire, with
   the midPoint and the file system, task or resource they are about; one row per midPoint; then,
@@ -416,7 +441,7 @@ group, and the group is a role in Argo CD. Take the role away and the access is 
 ```mermaid
 flowchart LR
   git["Git<br/>charts and values"] --> argo["Argo CD<br/>app of apps"]
-  argo --> apps["midPoint, exporter, Prometheus,<br/>dashboards, Ascender, OpenLDAP"]
+  argo --> apps["midPoint, exporter, Prometheus, Loki,<br/>dashboards, Ascender, OpenLDAP"]
   vault["password manager"] --> op["operator in the cluster"] --> sec["Secrets"]
   sec --> apps
   tofu["OpenTofu"] --> infra["server, disk, firewall, DNS"]
@@ -456,6 +481,7 @@ In short:
 | Server | installed from nothing in under five minutes, survives a reboot, a second run changes nothing |
 | Exporter | pull and push, three midPoints in one Prometheus, every collector |
 | Dashboards and alerts | every query against real data, rules unit-tested, disk alerts fired for real and were delivered |
+| Logs | of two midPoints in one Loki, one read from its pod, one pushed from its server: a line written on the server was in Grafana 12 seconds later, a stack trace of 33 lines is one record, the door for pushing lets nothing be read, the collector on the server runs as its own user with the one capability it needs to read the logs |
 | Postman collection | 325 requests sent in one run, none failed |
 | Disk playbooks | logs and audit clean-up rehearsed with made-up data, every guard tried |
 | Alert to approval to clean-up | the run in the diagram above |
@@ -466,8 +492,9 @@ In short:
 
 Not there yet, or not proven: a restored server taking the backups over, the upgrade of the
 real server and one across feature releases, backups of the midPoint in Kubernetes, a bucket
-that even a compromised server cannot empty, more than one node of midPoint, the logs in one
-place, the audit clean-up started by an alert, and an approval that runs out of its hour.
+that even a compromised server cannot empty, more than one node of midPoint, an alert when the
+logs of a midPoint stop arriving or fill with errors, the audit clean-up started by an alert,
+and an approval that runs out of its hour.
 
 ## Licence
 

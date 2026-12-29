@@ -22,6 +22,7 @@ A community project. Not made, endorsed or supported by Evolveum.
 | **Under 10 minutes** | from a full disk to a clean one: alert, plan, approval by a person, clean-up, check. midPoint kept running |
 | **A restore every week** | the server restores its own newest backup aside and checks that the keystore still opens what the database holds |
 | **5 minutes at most** | of work lost if the server disappears: the database ships its log to a bucket in another location. Measured at the restore tests: under a minute |
+| **2 minutes** | from a freshly installed second server to midPoint answering on the restored data, its secrets readable. The upgrade to the next release was then rehearsed on that copy, not on the real server |
 
 ## The whole picture
 
@@ -72,7 +73,7 @@ where things are kept. The same colours are used in the diagrams below.
 | Repository | What it is | State |
 |---|---|---|
 | [midpoint-helm](https://github.com/lukas-pastva/midpoint-helm) | Helm chart: midPoint in a StatefulSet, PostgreSQL bundled or external, passwords generated in the cluster, probes, restricted security context | chart 0.1.0, runs under Argo CD |
-| [midpoint-ansible](https://github.com/lukas-pastva/midpoint-ansible) | midPoint on a plain server: OpenTofu for the machine, Ansible for PostgreSQL, midPoint, a TLS proxy, monitoring, backups with a weekly restore test, and playbooks for a disk that is filling up | one server installed from nothing, playbooks and backups rehearsed on it |
+| [midpoint-ansible](https://github.com/lukas-pastva/midpoint-ansible) | midPoint on a plain server: OpenTofu for the machine, Ansible for PostgreSQL, midPoint, a TLS proxy, monitoring, backups with a weekly restore test, and playbooks for a disk that is filling up, for a restore onto another server and for an upgrade of midPoint | one server installed from nothing, playbooks and backups rehearsed on it; the restore and the upgrade rehearsed on a second one |
 | [midpoint-exporter](https://github.com/lukas-pastva/midpoint-exporter) | Prometheus exporter in Go: probes, JVM and Tomcat, nodes, resources, tasks, counts of objects, open approvals. Scraped, or pushing by remote write from a network Prometheus cannot reach | v0.2.1, binaries, image, chart |
 | [midpoint-grafana-dashboards](https://github.com/lukas-pastva/midpoint-grafana-dashboards) | Seven dashboards (one for the whole fleet, six for one midPoint) and 35 alert rules with unit tests, generated from one script | v0.4.1 |
 | [midpoint-postman](https://github.com/lukas-pastva/midpoint-postman) | Postman collection of the whole REST API of midPoint 4.11, safe to run as a whole | 405 requests, run against 4.11.2 |
@@ -303,8 +304,8 @@ What a loss would cost, in the two numbers people ask for:
 | Work lost when the server disappears | five minutes at most: a segment of the log is shipped at least that often | 24 and 46 seconds at two restore tests from the bucket |
 | Time until the database is back | grows with the database | 8 seconds for 164 MB, fetched from a bucket in another location |
 
-A whole recovery also needs a server to restore onto. Installing one with the playbook took under
-five minutes; the two together, on a second server, have not been rehearsed.
+A whole recovery also needs a server to restore onto, and a midPoint that starts on the result.
+That was rehearsed too: see the next section.
 
 A report, a backup now and the restore test are also job templates in Ascender. They need no
 approval, because they delete nothing, and Ascender holds no secret for them: the keys of the
@@ -316,6 +317,62 @@ named the missing key), a repository that could not be reached (the backup faile
 said so, and PostgreSQL shipped the kept log by itself once it was back), a database kept from
 shipping its log for 45 minutes (the alert came by e-mail 37 minutes after the stop, and the next
 restore test failed because its newest data was 38 minutes old).
+
+## A second server: the restore, then the upgrade, rehearsed
+
+The weekly test restores on the server itself. After an outage the questions are other ones: the
+server is gone, how long until midPoint answers again, and does it still know its secrets. And
+before every upgrade: what will it do to *our* data. One rehearsal answers both. A second server
+is installed by the same playbook, restored from the bucket alone, and the upgrade is run on that
+copy first:
+
+```mermaid
+flowchart TB
+  prod["midPoint server<br/>4.11.2,<br/>keeps running"]
+  bak[("Backups<br/>in a bucket")]
+  copy["Second server<br/>reads only,<br/>tasks stopped"]
+  up["The same copy<br/>on 4.11.3"]
+
+  prod -- "every night,<br/>log every 5 minutes" --> bak
+  bak -- "restore.yml:<br/>2 minutes" --> copy
+  copy -- "upgrade.yml:<br/>down 2 minutes" --> up
+
+  classDef cMp fill:#2563eb,stroke:#1e40af,color:#ffffff
+  classDef cStore fill:#475569,stroke:#334155,color:#ffffff
+  class prod,copy,up cMp
+  class bak cStore
+```
+
+- **The copy cannot hurt the original.** It only reads the bucket: its backup scripts refuse to
+  write, and its database is told twice not to ship a log of its own, because two servers that
+  write their history into one repository spoil it for the next restore. midPoint starts there
+  with its task scheduler stopped, so no reconciliation of the original runs a second time
+  against the same systems.
+- **Does it know its secrets?** Asked the direct way: a user of the original logged in on the
+  copy with its own password. midPoint stores passwords encrypted, so that login works only with
+  the restored keystore.
+- **The upgrade follows Evolveum's upgrade guide, with ninja.** The installed release checks
+  what is there, the new release brings the database schema up to date and replaces the
+  installation, the initial objects are merged, and the same check is made again at the end by
+  the new release. The playbook wants the server named, goes only upwards, and a run that
+  stops half way can be started again.
+- **What a rehearsal is for.** This one found three mistakes before a real server met them:
+  the restore gave the installation directory to a user number that does not exist on the new
+  server; ninja stopped half way through replacing the installation, at a directory the archive
+  had left to root, with the jars already replaced; and the check of the new release refuses
+  the old installation, so it has to be asked before by the old ninja and after by the new one.
+  All three are fixed in the playbooks.
+
+| | Measured on a second server, the first one running throughout |
+|---|---|
+| Restore, until midPoint answers | 1 minute 55 seconds; the database itself was open after 16 seconds (164 MB) |
+| Work that would have been lost | 4 minutes 31 seconds one time, 53 seconds the other; five minutes at most by design |
+| Upgrade 4.11.2 to 4.11.3 on the copy | 3 minutes 24 seconds for the playbook, midPoint down for 2 minutes 3 seconds; no error in its log, the same login still working |
+| The original | the same process as before, its repository untouched: no second history, no lock, its log still arriving |
+
+The second server was deleted afterwards. Not rehearsed: the restored server taking the backups
+over, a release that changes the database schema, another feature release, and a database of a
+real size. The first server itself still runs 4.11.2.
 
 ## Identities: midPoint feeds the tools the team uses
 
@@ -387,11 +444,12 @@ In short:
 | Disk playbooks | logs and audit clean-up rehearsed with made-up data, every guard tried |
 | Alert to approval to clean-up | the run in the diagram above |
 | Backups | in an S3 bucket in another location than the server: a restore test from the bucket passes in 15 seconds on a small database. A damaged backup, a wrong keystore and a missing repository each caught; a log kept from shipping raised its alert; a copy as of a chosen moment |
+| Restore and upgrade | on a second server, from the bucket alone: midPoint answering in two minutes with its secrets readable, then 4.11.2 to 4.11.3 on that copy; the original untouched |
 | LDAP | a role in midPoint created the account, the group membership and the password in OpenLDAP |
 
-Not there yet, or not proven: a restore onto a second server (the weekly test restores on the
-server itself), backups of the midPoint in Kubernetes, a bucket that even a compromised server
-cannot empty, an upgrade of midPoint by playbook, more than one node of midPoint, the logs in one
+Not there yet, or not proven: a restored server taking the backups over, the upgrade of the
+real server and one across feature releases, backups of the midPoint in Kubernetes, a bucket
+that even a compromised server cannot empty, more than one node of midPoint, the logs in one
 place, the audit clean-up started by an alert, an approval that runs out of its hour, and the
 sign-in to Argo CD with an account that midPoint created (wired, not yet tried end to end).
 

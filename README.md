@@ -16,7 +16,8 @@ A community project. Not made, endorsed or supported by Evolveum.
 | | |
 |---|---|
 | **3 midPoints, one monitoring** | one in Kubernetes, one on a server that pushes its metrics from outside the cluster, and the public demo |
-| **7 dashboards, 35 alert rules** | from "is it up" to "which reconciliation is late", "how fast does the disk fill" and "how old is the newest backup" |
+| **1 page to keep open** | the first thing Grafana shows: is anything wrong now and what, how many incidents there were and how long they took, how available the midPoints were, whether the backups would bring them back |
+| **8 dashboards, 35 alert rules** | from "is it up" to "which reconciliation is late", "how fast does the disk fill" and "how old is the newest backup" |
 | **0 changes to midPoint** | the exporter reads the REST API and the actuator: no agent, no extra jar, no restart |
 | **405 REST requests** | a Postman collection of every operation the REST controllers of 4.11 define |
 | **Under 10 minutes** | from a full disk to a clean one: alert, plan, approval by a person, clean-up, check. midPoint kept running |
@@ -35,7 +36,7 @@ flowchart TB
   end
   exp["midpoint-exporter<br/>reads the REST API and the actuator"]
   prom[("Prometheus")]
-  graf["Grafana<br/>7 dashboards"]
+  graf["Grafana<br/>8 dashboards"]
   am["Alertmanager<br/>35 alert rules"]
   person(["on-call person"])
   asc["Ascender (AWX)<br/>plan, approval, run"]
@@ -75,7 +76,7 @@ where things are kept. The same colours are used in the diagrams below.
 | [midpoint-helm](https://github.com/lukas-pastva/midpoint-helm) | Helm chart: midPoint in a StatefulSet, PostgreSQL bundled or external, passwords generated in the cluster, probes, restricted security context | chart 0.1.0, runs under Argo CD |
 | [midpoint-ansible](https://github.com/lukas-pastva/midpoint-ansible) | midPoint on a plain server: OpenTofu for the machine, Ansible for PostgreSQL, midPoint, a TLS proxy, monitoring, backups with a weekly restore test, and playbooks for a disk that is filling up, for a restore onto another server and for an upgrade of midPoint | one server installed from nothing, playbooks and backups rehearsed on it; the restore and the upgrade rehearsed on a second one |
 | [midpoint-exporter](https://github.com/lukas-pastva/midpoint-exporter) | Prometheus exporter in Go: probes, JVM and Tomcat, nodes, resources, tasks, counts of objects, open approvals. Scraped, or pushing by remote write from a network Prometheus cannot reach | v0.2.1, binaries, image, chart |
-| [midpoint-grafana-dashboards](https://github.com/lukas-pastva/midpoint-grafana-dashboards) | Seven dashboards (one for the whole fleet, six for one midPoint) and 35 alert rules with unit tests, generated from one script | v0.4.1 |
+| [midpoint-grafana-dashboards](https://github.com/lukas-pastva/midpoint-grafana-dashboards) | Eight dashboards (a home page and a comparison for the whole fleet, six for one midPoint) and 35 alert rules with unit tests, generated from one script | v0.5.0 |
 | [midpoint-postman](https://github.com/lukas-pastva/midpoint-postman) | Postman collection of the whole REST API of midPoint 4.11, safe to run as a whole | 405 requests, run against 4.11.2 |
 
 Around them, used as they come: [Argo CD](https://argo-cd.readthedocs.io/),
@@ -149,6 +150,16 @@ flowchart TB
   itself. The receiver is one exact path behind HTTP Basic, with a login per midPoint.
 - **Told apart by labels only:** `instance` is the name of a midPoint, `env` and `country` group
   the fleet. One dashboard compares all of them, six go into one.
+- **One page to keep open.** *midPoint / Home* is what Grafana opens with and what belongs on the
+  screen on the wall. Top to bottom: ALL CLEAR, WARNING or CRITICAL; the alerts that fire, with
+  the midPoint and the file system, task or resource they are about; one row per midPoint; then,
+  over the time range chosen, the incidents (how many, how long together and on average, which
+  alerts were behind them), the availability, the restarts; whether the backups would bring the
+  midPoints back and how much a restore would lose; the fullest disks; and whether the monitoring
+  itself delivers. An incident is a stretch of time in which a midPoint has a warning or critical
+  alert firing, so a disk that passes 80 % and then 90 % is one incident with two alerts. The
+  numbers come from the alerts Prometheus already keeps, nothing has to be written down by hand.
+  Links to the midPoints, the automation and this page sit in its top bar.
 - **What the alerts cover:**
 
   | Group | Examples |

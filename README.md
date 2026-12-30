@@ -84,7 +84,7 @@ where things are kept. The same colours are used in the diagrams below.
 | [midpoint-helm](https://github.com/lukas-pastva/midpoint-helm) | Helm chart: midPoint in a StatefulSet, PostgreSQL bundled or external, passwords generated in the cluster, probes, restricted security context | chart 0.1.0, runs under Argo CD |
 | [midpoint-ansible](https://github.com/lukas-pastva/midpoint-ansible) | midPoint on a plain server: OpenTofu for the machine, Ansible for PostgreSQL, midPoint, a TLS proxy, monitoring, a collector that sends the logs to Loki, backups with a weekly restore test, and playbooks for a disk that is filling up, for a restore onto another server and for an upgrade of midPoint | one server installed from nothing, playbooks and backups rehearsed on it; the restore and the upgrade rehearsed on a second one |
 | [midpoint-exporter](https://github.com/lukas-pastva/midpoint-exporter) | Prometheus exporter in Go: probes, JVM and Tomcat, nodes, resources, tasks, counts of objects, open approvals. Scraped, or pushing by remote write from a network Prometheus cannot reach | v0.2.1, binaries, image, chart |
-| [midpoint-grafana-dashboards](https://github.com/lukas-pastva/midpoint-grafana-dashboards) | Nine dashboards (a home page and a comparison for the whole fleet, seven for one midPoint, one of them on its logs in Loki) and 35 alert rules with unit tests, generated from one script; a small exporter for what the automation ran | v0.7.0 |
+| [midpoint-grafana-dashboards](https://github.com/lukas-pastva/midpoint-grafana-dashboards) | Nine dashboards (a home page and a comparison for the whole fleet, seven for one midPoint, one of them on its logs in Loki) and 35 alert rules with unit tests, generated from one script; a small exporter for what the automation ran | v0.8.0 |
 | [midpoint-postman](https://github.com/lukas-pastva/midpoint-postman) | Postman collection of the whole REST API of midPoint 4.11, safe to run as a whole | 405 requests, run against 4.11.2 |
 
 Around them, used as they come: [Argo CD](https://argo-cd.readthedocs.io/),
@@ -176,6 +176,12 @@ flowchart TB
   and warnings over time, the classes of midPoint and the units of the server that complain
   most, and the records themselves, filtered by source, level and text. What a disk clean-up
   deletes on the server stays readable here.
+- **A graph says that something happened, the log says what.** Every graph about one midPoint
+  carries a red mark where its log, or the log of its server, holds an error; pointing at the
+  mark shows the record. The home page counts the errors in the log per midPoint and tells when
+  the logs of one have gone silent. A click on a midPoint, a task or a resource opens the
+  records that are about it. And on the logs, the times when an alert was firing are drawn
+  across the charts.
 - **One page to keep open.** *midPoint / Home* is what Grafana opens with and what belongs on the
   screen on the wall. Top to bottom: ALL CLEAR, WARNING or CRITICAL; the alerts that fire, with
   the midPoint and the file system, task or resource they are about; one row per midPoint; then,
@@ -481,7 +487,7 @@ In short:
 | Server | installed from nothing in under five minutes, survives a reboot, a second run changes nothing |
 | Exporter | pull and push, three midPoints in one Prometheus, every collector |
 | Dashboards and alerts | every query against real data, rules unit-tested, disk alerts fired for real and were delivered |
-| Logs | of two midPoints in one Loki, one read from its pod, one pushed from its server: a line written on the server was in Grafana 12 seconds later, a stack trace of 33 lines is one record, the door for pushing lets nothing be read, the collector on the server runs as its own user with the one capability it needs to read the logs |
+| Logs | of two midPoints in one Loki, one read from its pod, one pushed from its server: a line written on the server was in Grafana 12 seconds later, a stack trace of 33 lines is one record, the door for pushing lets nothing be read, the collector on the server runs as its own user with the one capability it needs to read the logs. On the dashboards of metrics the marks of the errors stand at the spikes of CPU and disk of the server; a click on a task opened the 14 records that name it |
 | Postman collection | 325 requests sent in one run, none failed |
 | Disk playbooks | logs and audit clean-up rehearsed with made-up data, every guard tried |
 | Alert to approval to clean-up | the run in the diagram above |

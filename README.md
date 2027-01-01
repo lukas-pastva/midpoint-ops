@@ -32,7 +32,7 @@ A community project. Not made, endorsed or supported by Evolveum.
 flowchart TB
   subgraph fleet["midPoint, wherever it runs"]
     k8s["in Kubernetes<br/>Helm chart, Argo CD"]
-    vm["on a server<br/>OpenTofu, Ansible"]
+    vm["on a server<br/>Ansible"]
     ext["somewhere else<br/>behind a firewall"]
   end
   exp["midpoint-exporter<br/>reads the REST API and the actuator"]
@@ -82,7 +82,7 @@ where things are kept. The same colours are used in the diagrams below.
 | Repository | What it is | State |
 |---|---|---|
 | [midpoint-helm](https://github.com/lukas-pastva/midpoint-helm) | Helm chart: midPoint in a StatefulSet, PostgreSQL bundled or external, passwords generated in the cluster, probes, restricted security context | chart 0.1.0, runs under Argo CD |
-| [midpoint-ansible](https://github.com/lukas-pastva/midpoint-ansible) | midPoint on a plain server: OpenTofu for the machine, Ansible for PostgreSQL, midPoint, a TLS proxy, monitoring, a collector that sends the logs to Loki, backups with a weekly restore test, and playbooks for a disk that is filling up, for a restore onto another server and for an upgrade of midPoint | one server installed from nothing, playbooks and backups rehearsed on it; the restore and the upgrade rehearsed on a second one |
+| [midpoint-ansible](https://github.com/lukas-pastva/midpoint-ansible) | midPoint on a plain server that you bring: Ansible for PostgreSQL, midPoint, a TLS proxy, monitoring, a collector that sends the logs to Loki, backups with a weekly restore test, and playbooks for a disk that is filling up, for a restore onto another server and for an upgrade of midPoint | one server installed from nothing, playbooks and backups rehearsed on it; the restore and the upgrade rehearsed on a second one |
 | [midpoint-exporter](https://github.com/lukas-pastva/midpoint-exporter) | Prometheus exporter in Go: probes, JVM and Tomcat, nodes, resources, tasks, counts of objects, open approvals. Scraped, or pushing by remote write from a network Prometheus cannot reach | v0.2.1, binaries, image, chart |
 | [midpoint-grafana-dashboards](https://github.com/lukas-pastva/midpoint-grafana-dashboards) | Nine dashboards (a home page and a comparison for the whole fleet, seven for one midPoint, one of them on its logs in Loki) and 35 alert rules with unit tests, generated from one script; a small exporter for what the automation ran | v0.8.3 |
 | [midpoint-postman](https://github.com/lukas-pastva/midpoint-postman) | Postman collection of the whole REST API of midPoint 4.11, safe to run as a whole | 405 requests, run against 4.11.2 |
@@ -128,10 +128,11 @@ flowchart TB
   adds what the upstream manifests leave to the operator: health probes, an init container that
   fails when the schema could not be created, a heap that matches the memory limit, a security
   context that passes the `restricted` Pod Security Standard.
-- **A server.** One command for the machine, one for everything on it. Logs and database sit on
-  separate file systems, so a log that runs wild cannot stop PostgreSQL. Nothing but SSH is open;
-  midPoint is reached through a tunnel or through one named proxy. Its backups leave the server
-  every night, the log of the database every five minutes (see *Backups that prove themselves*).
+- **A server.** Any machine with a second disk, and one command for everything on it. Logs and
+  database sit on separate file systems, so a log that runs wild cannot stop PostgreSQL. The
+  firewall in front lets nothing but SSH in; midPoint is reached through a tunnel or through one
+  named proxy. Its backups leave the server every night, the log of the database every five
+  minutes (see *Backups that prove themselves*).
 
 ## Seeing it: one monitoring for many midPoints
 
@@ -450,9 +451,8 @@ flowchart LR
   argo --> apps["midPoint, exporter, Prometheus, Loki,<br/>dashboards, Ascender, OpenLDAP"]
   vault["password manager"] --> op["operator in the cluster"] --> sec["Secrets"]
   sec --> apps
-  tofu["OpenTofu"] --> infra["server, disk, firewall, DNS"]
   ans["Ansible"] --> onvm["midPoint on the server"]
-  infra --> onvm
+  srv["a server with a second disk,<br/>a firewall in front"] --> onvm
   vault -. "backup keys,<br/>for one run" .-> ans
 
   classDef cMp fill:#2563eb,stroke:#1e40af,color:#ffffff
@@ -462,8 +462,9 @@ flowchart LR
 ```
 
 - **Everything is in Git,** the cluster side as charts and values under Argo CD, the server side
-  as OpenTofu and Ansible. The cluster's own repository is private; what matters from it is on
-  this page.
+  as Ansible playbooks. The server itself is taken as given: the playbooks ask for a machine with
+  a second disk and a firewall in front, wherever it comes from. The cluster's own repository is
+  private; what matters from it is on this page.
 - **No password is in Git.** Secrets come from a password manager through an operator, or are
   generated in place and never rendered into a manifest. The keys of the backup bucket and the
   two passphrases the backups are encrypted with go from the password manager into the
@@ -484,7 +485,7 @@ In short:
 | | Proven on a running midPoint 4.11.2 |
 |---|---|
 | Helm chart | installed and kept by Argo CD, passwords generated in the cluster |
-| Server | installed from nothing in under five minutes, survives a reboot, a second run changes nothing |
+| Server | installed on an empty machine in under five minutes, survives a reboot, a second run changes nothing |
 | Exporter | pull and push, three midPoints in one Prometheus, every collector |
 | Dashboards and alerts | every query against real data, rules unit-tested, disk alerts fired for real and were delivered |
 | Logs | of two midPoints in one Loki, one read from its pod, one pushed from its server: a line written on the server was in Grafana 12 seconds later, a stack trace of 33 lines is one record, the door for pushing lets nothing be read, the collector on the server runs as its own user with the one capability it needs to read the logs. On the dashboards of metrics the marks of the errors stand at the spikes of CPU and disk of the server; a click on a task opened the 14 records that name it |
